@@ -1,5 +1,5 @@
 import { computed, ref, watch } from 'vue';
-import { dropFillers, tidySpacing } from '../stt/tidyText';
+import { dropFillers, isNoiseLine, tidySpacing } from '../stt/tidyText';
 import { readJson, writeJson } from '../utils/storage';
 
 export interface DictEntry {
@@ -45,7 +45,9 @@ export function useDictionary() {
   /** tidy: SenseVoice 결과면 띄어쓰기를 다듬는다 (폰·브라우저 음성인식은 이미 맞아서 하지 않음) */
   function apply(raw: string, tidy = true): string {
     const spaced = tidy ? tidySpacing(raw) : raw;
-    const text = fillers.value ? dropFillers(spaced) : spaced;
+    let text = fillers.value ? dropFillers(spaced) : spaced;
+    // 기기 안 모델은 웅성거림·잡음에서 '.'·'그' 같은 헛줄을 내므로 버린다 (빈 문자열 → 내보내지 않음)
+    if (tidy && isNoiseLine(text)) text = '';
     const c = compiled.value;
     if (!c) return text;
     return text.replace(c.re, (m) => c.map.get(squash(m)) ?? m);

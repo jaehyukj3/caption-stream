@@ -106,6 +106,8 @@ interface Word {
   text: string;
   start: number;
   end: number;
+  /** 앞 낱말에 붙여 쓴다 (다시 나온 낱말의 뒷부분) */
+  glue?: boolean;
 }
 
 /** 소리를 받아 적어 낱말 단위로 돌려준다 (토큰 앞 공백이 낱말 시작, 문장부호는 앞 낱말에 붙임) */
@@ -121,7 +123,9 @@ function transcribeWords(samples: Float32Array, offsetSec: number): Word[] {
     if (!text) return;
     const punct = /^[.,?!]+$/.test(text);
     const last = out[out.length - 1];
-    if (!last || (!punct && (t.startsWith(' ') || /[.,?!]$/.test(last.text)))) out.push({ text, start: at, end: at + 0.12 });
+    // 소수점·천 단위("3." + "5%", "1," + "000")는 앞 숫자에 이어 붙인다 (예전엔 "3."에서 줄이 끊겼다)
+    const number = /\d[.,]$/.test(last?.text ?? '') && /^\d/.test(text);
+    if (!last || (!punct && !number && (t.startsWith(' ') || /[.,?!]$/.test(last.text)))) out.push({ text, start: at, end: at + 0.12 });
     else {
       last.text += text;
       last.end = at + 0.12;
@@ -130,9 +134,11 @@ function transcribeWords(samples: Float32Array, offsetSec: number): Word[] {
   return out;
 }
 
-const joinWords = (ws: Word[]) => ws.map((w) => w.text).join(' ');
+/** 낱말을 띄어 잇는다. glue인 낱말(앞 낱말의 뒷부분)은 붙여 쓴다 */
+const joinWords = (ws: Word[]) => ws.reduce((s, w, i) => (i === 0 ? w.text : s + (w.glue ? '' : ' ') + w.text), '');
 const wordKey = (w: Word) => w.text.replace(/[.,?!]/g, '');
-const endsSentence = (w: Word) => /[.?!]$/.test(w.text);
+/** 문장 끝 (숫자 뒤의 점 '3.'은 소수점일 수 있어 뺀다) */
+const endsSentence = (w: Word) => /[.?!]$/.test(w.text) && !/\d\.$/.test(w.text);
 
 function concat(parts: Float32Array[]): Float32Array {
   const out = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
@@ -320,8 +326,19 @@ class Session {
     const ak = wordKey(a);
     const out: Word[] = [];
     for (const w of ws) {
-      if (w.start > a.end - 0.05) out.push(w);
-      else if (wordKey(w).length > ak.length && wordKey(w).startsWith(ak)) out.push({ text: w.text.slice(ak.length), start: a.end, end: w.end });
+      const k = wordKey(w);
+      if (w.start > a.end - 0.05) {
+        // 방금 쓴 낱말이 시각이 조금 밀려 다시 나온 경우: 그 끝부분이면 버리고("드리겠습니다" 뒤 "습니다"),
+        // 그 낱말로 시작하면 뒷부분만 붙여 쓴다("하" 뒤 "하겠습니다" → "하겠습니다"). 예전엔 "습니다습니다"·"하하겠습니다"가 됐다
+        if (!out.length && w.start < a.end + 0.3 && k) {
+          if (k.length >= 2 && ak.endsWith(k)) continue; // 한 글자("이")는 진짜 다음 낱말일 수 있어 두 글자 이상만
+          if (k.length > ak.length && k.startsWith(ak)) {
+            out.push({ text: w.text.slice(ak.length), start: a.end, end: w.end, glue: true });
+            continue;
+          }
+        }
+        out.push(w);
+      } else if (k.length > ak.length && k.startsWith(ak)) out.push({ text: w.text.slice(ak.length), start: a.end, end: w.end });
     }
     return out;
   }

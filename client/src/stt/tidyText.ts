@@ -66,9 +66,10 @@ const AFTER_MODIFIER = new Set(['적', '데', '지', '줄', '바', '척', '뻔',
 const TRAILING_PUNCT = /[.,?!…~]+$/;
 
 export function tidySpacing(text: string): string {
-  // 한글 낱말에 숫자가 붙어 나온 경우 떼기: "저희2분" → "저희 2분" ('제1회', '4월1일', '5만3천'처럼 숫자 사이의 한글은 그대로)
+  // 한글 낱말에 숫자가 붙어 나온 경우 떼기: "저희2분" → "저희 2분", "의26년" → "의 26년" ('제1회', '4월1일', '5만3천'처럼 숫자 사이의 한글은 그대로)
   const words = text
-    .replace(/(^|\s)([가-힣]{2,})(?=\d)/g, '$1$2 ')
+    .replace(/(\d)\. (\d)/g, '$1.$2') // 소수점에서 갈라진 숫자 잇기: "3. 5%" → "3.5%"
+    .replace(/(^|\s)([가-힣]{2,}|(?!제)[가-힣])(?=\d)/g, '$1$2 ')
     .split(' ')
     .filter(Boolean);
   const out: string[] = [];
@@ -147,6 +148,13 @@ function splitMerged(word: string): string {
     rest = tail;
   }
   return out + rest;
+}
+
+/** 자막 줄로 내보낼 가치가 없는 인식 결과: 점·물음표만, 또는 '그'·'어' 같은 한 글자 (잡음·웅성거림에서 나옴). '네'·'예' 같은 대답은 남긴다 */
+const KEEP_SHORT = new Set(['네', '예', '응', '왜', '뭐', '자', '아니']);
+export function isNoiseLine(text: string): boolean {
+  const core = text.replace(/[\s.,?!…~]/g, '');
+  return !core || (/^[가-힣]$/.test(core) && !KEEP_SHORT.has(core));
 }
 
 /**

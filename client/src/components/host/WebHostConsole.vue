@@ -132,7 +132,8 @@ stt.onInterim((raw) => {
 });
 stt.onFinal((raw) => {
   localInterim.value = '';
-  room.pushFinal(dict.apply(raw, usesModel));
+  const text = dict.apply(raw, usesModel);
+  if (text.trim()) room.pushFinal(text); // 빈 줄(헛줄)은 올리지 않는다
 });
 // 음성인식이 방금 문장을 고쳐 다시 보내면 새 줄 대신 마지막 줄을 바꾼다
 stt.onRevise?.((raw) => room.reviseLast(dict.apply(raw, usesModel)));

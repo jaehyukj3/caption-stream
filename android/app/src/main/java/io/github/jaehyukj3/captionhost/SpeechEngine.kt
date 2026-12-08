@@ -193,9 +193,10 @@ class SpeechEngine(private val emit: (JSONObject) -> Unit) {
     }
 
     /** 받아 적은 낱말. start/end는 세션 시작부터 센 초 */
-    private class Word(var text: String, val start: Double, var end: Double) {
+    private class Word(var text: String, val start: Double, var end: Double, val glue: Boolean = false) {
         val key get() = text.replace(PUNCT, "")
-        val endsSentence get() = SENTENCE_END.containsMatchIn(text)
+        /** 문장 끝 (숫자 뒤의 점 '3.'은 소수점일 수 있어 뺀다) */
+        val endsSentence get() = SENTENCE_END.containsMatchIn(text) && !DECIMAL_END.containsMatchIn(text)
     }
 
     /** 소리를 받아 적어 낱말 단위로 돌려준다 (토큰 앞 공백이 낱말 시작, 문장부호는 앞 낱말에 붙임) */
@@ -216,7 +217,9 @@ class SpeechEngine(private val emit: (JSONObject) -> Unit) {
             if (text.isEmpty()) return@forEachIndexed
             val punct = ONLY_PUNCT.matches(text)
             val last = out.lastOrNull()
-            if (last == null || (!punct && (t.startsWith(" ") || TRAILING_PUNCT.containsMatchIn(last.text)))) out.add(Word(text, at, at + 0.12))
+            // 소수점·천 단위("3." + "5%")는 앞 숫자에 이어 붙인다 (예전엔 "3."에서 줄이 끊겼다)
+            val number = last != null && NUMBER_END.containsMatchIn(last.text) && text.first().isDigit()
+            if (last == null || (!punct && !number && (t.startsWith(" ") || TRAILING_PUNCT.containsMatchIn(last.text)))) out.add(Word(text, at, at + 0.12))
             else {
                 last.text += text
                 last.end = at + 0.12
@@ -399,8 +402,19 @@ class SpeechEngine(private val emit: (JSONObject) -> Unit) {
             val ak = a.key
             val out = ArrayList<Word>()
             for (w in ws) {
-                if (w.start > a.end - 0.05) out.add(w)
-                else if (w.key.length > ak.length && w.key.startsWith(ak)) out.add(Word(w.text.substring(ak.length), a.end, w.end))
+                val k = w.key
+                if (w.start > a.end - 0.05) {
+                    // 방금 쓴 낱말이 시각이 조금 밀려 다시 나온 경우: 그 끝부분이면 버리고("드리겠습니다" 뒤 "습니다"),
+                    // 그 낱말로 시작하면 뒷부분만 붙여 쓴다("하" 뒤 "하겠습니다" → "하겠습니다")
+                    if (out.isEmpty() && w.start < a.end + 0.3 && k.isNotEmpty()) {
+                        if (k.length >= 2 && ak.endsWith(k)) continue // 한 글자("이")는 진짜 다음 낱말일 수 있어 두 글자 이상만
+                        if (k.length > ak.length && k.startsWith(ak)) {
+                            out.add(Word(w.text.substring(ak.length), a.end, w.end, glue = true))
+                            continue
+                        }
+                    }
+                    out.add(w)
+                } else if (k.length > ak.length && k.startsWith(ak)) out.add(Word(w.text.substring(ak.length), a.end, w.end))
             }
             return out
         }
@@ -471,7 +485,14 @@ class SpeechEngine(private val emit: (JSONObject) -> Unit) {
         private val ONLY_PUNCT = Regex("^[.,?!]+$")
         private val TRAILING_PUNCT = Regex("[.,?!]$")
         private val SENTENCE_END = Regex("[.?!]$")
-        private fun joinWords(ws: List<Word>) = ws.joinToString(" ") { it.text }
+        private val DECIMAL_END = Regex("\\d\\.$")
+        private val NUMBER_END = Regex("\\d[.,]$")
+        /** 낱말을 띄어 잇는다. glue인 낱말(앞 낱말의 뒷부분)은 붙여 쓴다 */
+        private fun joinWords(ws: List<Word>): String {
+            val sb = StringBuilder()
+            ws.forEachIndexed { i, w -> if (i > 0 && !w.glue) sb.append(' '); sb.append(w.text) }
+            return sb.toString()
+        }
 
         private fun concat(parts: List<FloatArray>): FloatArray {
             val out = FloatArray(parts.sumOf { it.size })
